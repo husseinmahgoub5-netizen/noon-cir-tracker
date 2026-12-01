@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         noon CIR Pickup Tracker (bulk)
 // @namespace    https://express-control.noon.team/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Paste many CIRs and get the state of each one with a single report query (cir_pickup_tracker)
 // @author       husseinmahgoub5-netizen
 // @homepageURL  https://github.com/husseinmahgoub5-netizen/noon-cir-tracker
@@ -273,10 +273,11 @@
     var item = currentList.filter(function (x) { return x.key === key; })[0];
     r.ref = item ? item.ref : (e ? e.ref : key);
     r.ppd = e && e.ppd ? e.ppd : '';
+    r.zone = e && e.zone ? e.zone : '';
     if (running && (pendingKeys[key] || ppdPending[key])) { r.st = 'pending'; return r; }
     if (e && e.snap && !e.events.length) {
       var sn = e.snap;
-      r.st = sn.s; r.assigned = sn.a || ''; r.loc = sn.l || ''; r.ppd = sn.p || ''; r.ts = sn.t || 0; r.time = r.ts ? fmtLocal(r.ts) : ''; r.note = sn.n || ''; r.pickTs = sn.w || 0;
+      r.st = sn.s; r.assigned = sn.a || ''; r.loc = sn.l || ''; r.ppd = sn.p || ''; r.zone = sn.z || ''; r.ts = sn.t || 0; r.time = r.ts ? fmtLocal(r.ts) : ''; r.note = sn.n || ''; r.pickTs = sn.w || 0;
       if (r.st === 'preassigned' || r.st === 'notassigned' || r.st === 'held') r.assigned = '';
       return r;
     }
@@ -371,7 +372,7 @@
     // compact copy of the derived rows (~150 chars per ref) - this is what gets saved, so thousands of refs fit in the browser storage
     try {
       snapCache = allRows().filter(function (r) { return r.st !== 'pending'; }).map(function (r) {
-        return { k: r.key, r: r.ref, s: r.st, a: r.assigned, l: r.loc, p: r.ppd, t: r.ts, n: r.note, w: r.pickTs || 0 };
+        return { k: r.key, r: r.ref, s: r.st, a: r.assigned, l: r.loc, p: r.ppd, z: r.zone, t: r.ts, n: r.note, w: r.pickTs || 0 };
       });
     } catch (e) { err('snap', e); }
   }
@@ -394,7 +395,7 @@
         taValue = o.text || '';
         currentList = parseRefs(taValue);
         snapCache = o.snap || [];
-        snapCache.forEach(function (x) { var en = getEntry(x.k, x.r); en.snap = x; en.ppd = x.p || ''; en.checkedAt = 1; });
+        snapCache.forEach(function (x) { var en = getEntry(x.k, x.r); en.snap = x; en.ppd = x.p || ''; en.zone = x.z || ''; en.checkedAt = 1; });
       } else if (o && o.v === 1) { // saves made by older versions
         taValue = o.text || '';
         if (o.db && o.db.refs) db = o.db;
@@ -552,7 +553,7 @@
       var daN = rows.filter(function (r) { return withDaDays(r) > 0; }).length;
       ui.counts.appendChild(chip('With DA 1d+', 'withda', daN, 'background:#d93025;color:#fff', 'Picked on an earlier day and still with the DA - click to filter'));
       ui.tbody.textContent = '';
-      if (!shown.length && rows.length) ui.tbody.appendChild(h('tr', { class: 'nct-empty' }, h('td', { colspan: '7' }, 'No rows match this filter')));
+      if (!shown.length && rows.length) ui.tbody.appendChild(h('tr', { class: 'nct-empty' }, h('td', { colspan: '8' }, 'No rows match this filter')));
       var frag = document.createDocumentFragment();
       shown.forEach(function (r) {
         var bg = COLOR[r.st] || '#fff';
@@ -563,6 +564,7 @@
           r.note ? h('div', { class: 'nct-sub' }, r.note) : null));
         tr.appendChild(h('td', null, r.assigned || '-'));
         tr.appendChild(h('td', null, r.loc || '-'));
+        tr.appendChild(h('td', { style: 'white-space:nowrap' }, r.zone || '-'));
         var late = lateDays(r);
         tr.appendChild(h('td', { style: 'white-space:nowrap' }, ppdPending[r.key] ? '...' : (r.ppd || '-'),
           late ? h('span', { class: 'nct-late', title: 'Past PPD and not picked yet' }, late + 'd late') : null,
@@ -576,9 +578,9 @@
     } catch (e) { err('render', e); }
   }
   function toTSV() {
-    var lines = [['Job ref', 'State', 'Assigned to', 'Location', 'PPD', 'Days past PPD', 'Days to PPD', 'Days with DA', 'Last event', 'Last event time', 'Ago', 'Note'].join('\t')];
+    var lines = [['Job ref', 'State', 'Assigned to', 'Location', 'Country zone', 'PPD', 'Days past PPD', 'Days to PPD', 'Days with DA', 'Last event', 'Last event time', 'Ago', 'Note'].join('\t')];
     allRows().filter(rowVisible).forEach(function (r) {
-      lines.push([r.ref, LABEL[r.st] || r.st, r.assigned, r.loc, r.ppd, lateDays(r) || '', futureDays(r) || '', withDaDays(r) || '', r.code, r.time, ago(r.ts), r.note].map(function (x) { return String(x || '').replace(/[\t\r\n]+/g, ' '); }).join('\t'));
+      lines.push([r.ref, LABEL[r.st] || r.st, r.assigned, r.loc, r.zone, r.ppd, lateDays(r) || '', futureDays(r) || '', withDaDays(r) || '', r.code, r.time, ago(r.ts), r.note].map(function (x) { return String(x || '').replace(/[\t\r\n]+/g, ' '); }).join('\t'));
     });
     return lines.join('\n');
   }
@@ -594,7 +596,7 @@
     var counts = h('div', { class: 'nct-counts' });
     var tbody = h('tbody');
     var table = h('table', { class: 'nct-t' },
-      h('thead', null, h('tr', null, h('th', null, 'Job ref'), h('th', null, 'State'), h('th', null, 'Assigned to'), h('th', null, 'Location'), h('th', null, 'PPD'), h('th', { class: 'nct-c-last' }, 'Last event'), h('th', null, ''))),
+      h('thead', null, h('tr', null, h('th', null, 'Job ref'), h('th', null, 'State'), h('th', null, 'Assigned to'), h('th', null, 'Location'), h('th', null, 'Country zone'), h('th', null, 'PPD'), h('th', { class: 'nct-c-last' }, 'Last event'), h('th', null, ''))),
       tbody);
     var chev = h('span', { class: 'nct-chev' }, '\u25b8');
     var sum = h('span', { class: 'nct-sum' });
@@ -710,7 +712,7 @@
   }
   function legToExtra(j) {
     var rows = (j && j.rows) || [];
-    if (!rows.length) return { st: 'nodata', ppd: '', note: 'not found in creq-leg', checkedAt: Date.now() };
+    if (!rows.length) return { st: 'nodata', ppd: '', zone: '', note: 'not found in creq-leg', checkedAt: Date.now() };
     rows = rows.slice().sort(function (a, b) {
       var al = a.creq_leg || {}, bl = b.creq_leg || {};
       var ap = al.creq_leg_type === 'pickup' ? 1 : 0, bp = bl.creq_leg_type === 'pickup' ? 1 : 0;
@@ -722,6 +724,7 @@
     });
     var job = jobs[0] || null;
     var ppd = str(leg.scheduled_date);
+    var zone = str(leg.country_zone_code || (job && job.country_zone)); // creq-leg details are all read here, from the one response fetched per CIR
     var jobSt = job ? str(job.job_status) : '', legSt = str(leg.creq_leg_status), creqSt = str(creq.creq_status);
     var assigned = job ? str(job.assigned_username || job.assigned_user) : '';
     // last update = newest updated_at across every job and leg in the response
@@ -742,7 +745,7 @@
     });
     if (dropLeg) {
       return {
-        st: 'picked', legPicked: true, hasJob: !!job, ppd: ppd, assigned: assigned, loc: str(dropLeg.hub_code || dropLeg.hub_sector_code || leg.hub_code), hub: str(dropLeg.hub_code),
+        st: 'picked', legPicked: true, hasJob: !!job, ppd: ppd, zone: zone, assigned: assigned, loc: str(dropLeg.hub_code || dropLeg.hub_sector_code || leg.hub_code), hub: str(dropLeg.hub_code),
         code: 'Pickup ' + legSt + ', dropoff ' + str(dropLeg.creq_leg_status), time: lastTs ? fmtLocal(lastTs) : '', ts: lastTs,
         note: 'dropoff opened', checkedAt: Date.now()
       };
@@ -753,7 +756,7 @@
     var ts = lastTs || parseUtc((job && job.updated_at) || leg.updated_at);
     var note = [unknown ? 'unknown status: ' + unknown : '', 'leg ' + legSt, job ? 'job ' + jobSt + (jobs.length > 1 ? ' (latest of ' + jobs.length + ')' : '') : 'no job', reason ? 'reason ' + reason : '', creqSt ? 'creq ' + creqSt : ''].filter(Boolean).join(' \u00b7 ');
     return {
-      st: st, reason: reason, hasJob: !!job, ppd: ppd, assigned: assigned, loc: str(leg.hub_code || leg.hub_sector_code), hub: str(leg.hub_code),
+      st: st, reason: reason, hasJob: !!job, ppd: ppd, zone: zone, assigned: assigned, loc: str(leg.hub_code || leg.hub_sector_code), hub: str(leg.hub_code),
       code: job ? 'Job: ' + jobSt : 'Leg: ' + legSt, time: ts ? fmtLocal(ts) : '', ts: ts,
       note: 'creq-leg: ' + note, checkedAt: Date.now()
     };
@@ -794,7 +797,7 @@
         }
         var en = getEntry(k, displayOf(k));
         if (r.json) {
-          try { var x = legToExtra(r.json); en.ppd = x.ppd || ''; en.ppdAt = Date.now(); en.leg = x; en.extra = x; en.snap = null; }
+          try { var x = legToExtra(r.json); en.ppd = x.ppd || ''; if (x.zone) en.zone = x.zone; en.ppdAt = Date.now(); en.leg = x; en.extra = x; en.snap = null; }
           catch (e) { out.errs++; err(e); en.extra = { st: 'nodata', note: 'creq-leg parse error', checkedAt: Date.now() }; }
         } else {
           out.errs++;
