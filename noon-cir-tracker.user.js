@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         noon CIR Pickup Tracker (bulk)
 // @namespace    https://express-control.noon.team/
-// @version      2.0.0
+// @version      2.0.2
 // @description  Paste many CIRs and get the state of each one with high-throughput pipelined retrieval (cir_pickup_tracker)
 // @author       husseinmahgoub5-netizen
 // @homepageURL  https://github.com/husseinmahgoub5-netizen/noon-cir-tracker
@@ -182,6 +182,7 @@
 
   var runNote = '';
   var activeFilter = null;
+  var activeRunFilter = null;
   var taValue = '';
   var batch = null;
   var running = false;
@@ -845,6 +846,9 @@
     var r = computeSettledView(key, e, refMap[key] || e.ref || key, todayMs);
     return r.st === 'picked' && !!r.loc && !RE_WITH_DA_PREFIX.test(r.loc);
   }
+  function isPastPpdRow(r) {
+    return r.late > 0 && r.st !== 'attempted';
+  }
   function getRowsAndSummary() {
     var todayMs = dayStart(Date.now());
     if (cachedRows && cachedRowsVer === dataVersion && cachedRowsDay === todayMs) {
@@ -860,7 +864,7 @@
       v.i = i;
       rows[i] = v;
       if (counts[v.st] != null) counts[v.st]++;
-      if (v.late > 0) pastN++;
+      if (isPastPpdRow(v)) pastN++;
       if (v.future > 0) futN++;
       if (v.withDa > 0) daN++;
     }
@@ -1055,10 +1059,26 @@
 
   function rowVisible(r) {
     if (!activeFilter) return true;
-    if (activeFilter === 'past') return r.late > 0;
+    if (running && r.st === 'pending' && activeRunFilter === activeFilter) return true;
+    if (activeFilter === 'past') return isPastPpdRow(r);
     if (activeFilter === 'future') return r.future > 0;
     if (activeFilter === 'withda') return r.withDa > 0;
     return r.st === activeFilter;
+  }
+  function getActiveFilterKeys() {
+    if (!activeFilter) return [];
+    bumpData();
+    var rows = getRowsAndSummary().rows;
+    var seen = Object.create(null);
+    var keys = [];
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      if (!rowVisible(r)) continue;
+      if (seen[r.key]) continue;
+      seen[r.key] = 1;
+      keys.push(r.key);
+    }
+    return keys;
   }
   function filterName() {
     if (!activeFilter) return '';
@@ -1276,7 +1296,7 @@
         if (stKey === 'nodata' || (stKey === 'tpl' && !counts.tpl)) continue;
         ui.counts.appendChild(chip(LABEL[stKey], stKey, counts[stKey], 'background:' + COLOR[stKey]));
       }
-      ui.counts.appendChild(chip('Past PPD', 'past', s.pastN, 'background:#ffd0cb;color:#a4160c', 'Past PPD and not picked yet - click to filter'));
+      ui.counts.appendChild(chip('Past PPD', 'past', s.pastN, 'background:#ffd0cb;color:#a4160c', 'Past PPD (excluding Attempted) and not picked yet - click to filter'));
       ui.counts.appendChild(chip('Future PPD', 'future', s.futN, 'background:#d6e8ff;color:#0b4f7a', 'PPD still ahead and not picked yet - click to filter'));
       ui.counts.appendChild(chip('With DA 1d+', 'withda', s.daN, 'background:#d93025;color:#fff', 'Picked on an earlier day and still with the DA - click to filter'));
 
@@ -1296,6 +1316,9 @@
       if (card && card.classList.contains('nct-open')) renderVisibleRows(true);
       ui.btnTrack.disabled = running;
       ui.btnForce.disabled = running;
+      ui.btnForce.title = activeFilter
+        ? ('Bypass cache and re-fetch only shipments in "' + filterName() + '"')
+        : 'Bypass cache and re-fetch every pasted CIR';
       ui.btnClear.disabled = running;
 
       perfRenderCount++;
@@ -1816,9 +1839,10 @@
     return fallbackList;
   }
 
-  async function runRefs(keys, allowFallback, force) {
-    if (running) return;
+  async function runRefs(keys, allowFallback, force, filterLabel) {
+    if (running || !keys || !keys.length) return;
     running = true;
+    activeRunFilter = activeFilter;
     perfRenderCount = 0; perfRenderMs = 0;
 
     var t0 = now(), nowMs = Date.now(), todayMs = dayStart(nowMs);
@@ -2019,7 +2043,7 @@
       if (lk.dropped) notes.push(lk.dropped + ' rate-limited');
 
       setProg(
-        'Done: ' + keys.length + ' refs in ' + totalSec.toFixed(1) + 's (' +
+        'Done' + (filterLabel ? ' (' + filterLabel + ')' : '') + ': ' + keys.length + ' refs in ' + totalSec.toFixed(1) + 's (' +
         Math.round(keys.length / Math.max(totalSec, 0.05)) + ' refs/s), ' +
         totalQueries + ' report quer' + (totalQueries === 1 ? 'y' : 'ies') +
         (notes.length ? ' (' + notes.join('; ') + ')' : '')
@@ -2049,6 +2073,7 @@
       setProg('Error: ' + (e && e.message ? e.message : e));
     } finally {
       running = false; reportRunning = false;
+      activeRunFilter = null;
       pendingKeys = Object.create(null);
       ppdPending = Object.create(null);
       batch = null;
@@ -2063,6 +2088,15 @@
   function trackAll(force) {
     try {
       if (running) return;
+      if (force && activeFilter) {
+        var filteredKeys = getActiveFilterKeys();
+        if (!filteredKeys.length) {
+          setProg('No shipments found in this filter');
+          return;
+        }
+        runRefs(filteredKeys, true, true, filterName());
+        return;
+      }
       taValue = ui.ta.value;
       var list = parseRefs(taValue);
       if (!list.length) { setProg('Paste at least one CIR first'); return; }
@@ -2150,6 +2184,6 @@
     window.addEventListener('popstate', schedEnsure);
     setInterval(ensure, 1500);
     ensure();
-    log('ready v2.0.0');
+    log('ready v2.0.2');
   } catch (e) { err('init failed', e); }
 })();
