@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         noon CIR Pickup Tracker (bulk)
 // @namespace    https://express-control.noon.team/
-// @version      2.0.3
+// @version      2.0.4
 // @description  Paste many CIRs and get the state of each one with high-throughput pipelined retrieval (cir_pickup_tracker)
 // @author       Hussein Mahgoub
 // @homepageURL  https://github.com/husseinmahgoub5-netizen/noon-cir-tracker
